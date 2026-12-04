@@ -1,6 +1,6 @@
 #requires -Version 5.1
 <#
-Build only the independent E14 motor test project; never edit Keil system configuration.
+Build the independent E14 motor test or E15 closed-loop project.
 Keil CLI: https://www.keil.com/support/man/docs/uv4/uv4_commandline.asp
 VS Code: https://code.visualstudio.com/docs/debugtest/tasks
 Start-Process: https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/start-process?view=powershell-5.1
@@ -8,13 +8,15 @@ Start-Process: https://learn.microsoft.com/en-us/powershell/module/microsoft.pow
 Default: full rebuild (-r). Use -Incremental (alias -b) for Keil -b.
 An incremental no-op does not satisfy the fresh-HEX verification requirement.
 -ShowLog reads the most recent completed build without invoking Keil.
+-ClosedLoop selects E15 and its separate log directory.
 #>
 [CmdletBinding()]
 param(
     [Alias('b')][switch]$Incremental,
     [switch]$ShowLog,
     [ValidateRange(10, 3600)][int]$TimeoutSeconds = 120,
-    [string]$Uv4Path = 'C:\Keil\UV4\UV4.exe'
+    [string]$Uv4Path = 'C:\Keil\UV4\UV4.exe',
+    [switch]$ClosedLoop
 )
 
 Set-StrictMode -Version Latest
@@ -23,10 +25,12 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = $utf8
 $OutputEncoding = $utf8
 $workspace = Split-Path -Parent $PSScriptRoot
-$project = Join-Path $workspace 'STC32G144K246_100Pin_Library\Example\Coreboard_Demo\E14_motor_test\mdk\seekfree.uvproj'
+$example = if ($ClosedLoop) { 'E15_motor_pid' } else { 'E14_motor_test' }
+$buildName = if ($ClosedLoop) { 'motor-pid' } else { 'motor' }
+$project = Join-Path $workspace "STC32G144K246_100Pin_Library\Example\Coreboard_Demo\$example\mdk\seekfree.uvproj"
 $projectDirectory = Split-Path -Parent $project
 $target = 'stc32g144k246'
-$buildRoot = Join-Path $workspace '.build\motor'
+$buildRoot = Join-Path $workspace ".build\$buildName"
 $latestLog = Join-Path $buildRoot 'latest.log'
 
 if ($ShowLog) {
@@ -139,21 +143,22 @@ try {
     }
     catch {
         $result.failureCategory = 'BuildLocked'
-        throw 'Another motor test build holds the workspace lock. Wait for it to finish.'
+        throw "Another $example build holds the workspace lock. Wait for it to finish."
     }
     Add-Log ('Project: ' + $project)
     Add-Log ('Target: ' + $target + ' | Mode: ' + $mode)
     Add-Log ('Archive: ' + $archive)
     if (-not (Test-Path -LiteralPath $Uv4Path -PathType Leaf)) { throw ('UV4 executable not found: ' + $Uv4Path) }
-    if (-not (Test-Path -LiteralPath $project -PathType Leaf)) { throw ('motor test project not found: ' + $project) }
+    if (-not (Test-Path -LiteralPath $project -PathType Leaf)) { throw "$example project not found: $project" }
     [xml]$projectXml = [IO.File]::ReadAllText($project)
     $targets = @($projectXml.Project.Targets.Target | Where-Object { $_.TargetName -eq $target })
-    if ($targets.Count -ne 1) { throw ('Expected exactly one motor test target: ' + $target) }
+    if ($targets.Count -ne 1) { throw "Expected exactly one $example target named $target." }
     $common = $targets[0].TargetOption.TargetCommonOption
-    if ($common.CreateHexFile -ne '1') { throw 'CreateHexFile is disabled in the motor test project.' }
+    if ($common.CreateHexFile -ne '1') { throw "CreateHexFile is disabled in the $example project." }
     $outputDirectory = [string]$common.OutputDirectory
     if (-not [IO.Path]::IsPathRooted($outputDirectory)) { $outputDirectory = Join-Path $projectDirectory $outputDirectory }
-    $hexPath = [IO.Path]::GetFullPath((Join-Path $outputDirectory ([string]$common.OutputName + '.hex')))
+    $outputName = [string]$common.OutputName
+    $hexPath = [IO.Path]::GetFullPath((Join-Path $outputDirectory ($outputName + '.hex')))
     $result.hexPath = $hexPath
     if (Test-Path -LiteralPath $hexPath -PathType Leaf) {
         $result.previousHexBackup = Join-Path $archive 'previous.hex'
@@ -207,7 +212,7 @@ try {
     if ($hexInfo.LastWriteTimeUtc -lt $started) { throw 'HEX predates this build. Run the default full rebuild; an old HEX is not accepted.' }
     $result.hexDataBytes = Test-IntelHex $hexPath
     $result.hexSha256 = (Get-FileHash -LiteralPath $hexPath -Algorithm SHA256).Hash
-    Copy-Item -LiteralPath $hexPath -Destination (Join-Path $archive 'MOTOR_TEST.verified.hex')
+    Copy-Item -LiteralPath $hexPath -Destination (Join-Path $archive ($outputName + '.verified.hex'))
     $result.hexVerified = $true
     $result.success = $true
     $result.failureCategory = $null
