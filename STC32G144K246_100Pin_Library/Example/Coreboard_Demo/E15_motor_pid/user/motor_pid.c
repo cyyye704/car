@@ -1,62 +1,41 @@
 #include "motor_pid.h"
 
-static long clamp(long value, long minimum, long maximum)
+unsigned short motor_track_step(long *error10, const motor_track_config_t *config,
+                               long target, long tick_delta, unsigned char advance)
 {
-    if (value < minimum)
-    {
-        return minimum;
-    }
-    if (value > maximum)
-    {
-        return maximum;
-    }
-    return value;
-}
+    long speed_error, position_q8, correction, command;
+    unsigned long magnitude, limit;
 
-void motor_pid_reset(motor_pid_state_t *state)
-{
-    state->integral_q8 = 0;
-    state->previous_rpm = 0;
-    state->has_previous_rpm = 0;
-}
-
-unsigned short motor_pid_step(motor_pid_state_t *state, const motor_pid_config_t *config,
-                              long target_rpm, long measured_rpm)
-{
-    long error_rpm;
-    long limit_q8;
-    long output_q8;
-    long increment_q8;
-    long integral_q8;
-
-    if (target_rpm <= 0)
+    if (target <= 0)
     {
-        motor_pid_reset(state);
+        *error10 = 0;
         return 0;
     }
-
-    target_rpm = clamp(target_rpm, 1, MOTOR_PID_RPM_MAX);
-    measured_rpm = clamp(measured_rpm, -MOTOR_PID_RPM_MAX, MOTOR_PID_RPM_MAX);
-    error_rpm = target_rpm - measured_rpm;
-    limit_q8 = config->max_duty * MOTOR_PID_GAIN_SCALE;
-    output_q8 = config->feedforward_duty * MOTOR_PID_GAIN_SCALE + config->kp_q8 * error_rpm;
-    if (state->has_previous_rpm)
+    /* target <= 16000 and signed 1 ms encoder delta is within +/-32768. */
+    speed_error = target - 10L * tick_delta;
+    if (advance)
     {
-        /* Differentiating measurement avoids a duty spike on a target change. */
-        output_q8 -= config->kd_q8 * (measured_rpm - state->previous_rpm);
+        *error10 += speed_error;
+        if (*error10 > MOTOR_TRACK_LIMIT10) *error10 = MOTOR_TRACK_LIMIT10;
+        if (*error10 < -MOTOR_TRACK_LIMIT10) *error10 = -MOTOR_TRACK_LIMIT10;
     }
-    state->previous_rpm = measured_rpm;
-    state->has_previous_rpm = 1;
+    else
+    {
+        *error10 = 0;
+    }
 
-    output_q8 += state->integral_q8;
-    /* Allow integration to reach a limit and unwind from it. When saturated,
-     * discard the portion of the increment that pushes farther past the limit.
-     */
-    increment_q8 = clamp(config->ki_q8 * error_rpm,
-                         output_q8 > 0 ? -output_q8 : 0,
-                         output_q8 < limit_q8 ? limit_q8 - output_q8 : 0);
-    integral_q8 = clamp(state->integral_q8 + increment_q8, -limit_q8, limit_q8);
-    output_q8 += integral_q8 - state->integral_q8;
-    state->integral_q8 = integral_q8;
-    return (unsigned short)(clamp(output_q8, 0, limit_q8) / MOTOR_PID_GAIN_SCALE);
+    /* The product fits in 32 unsigned bits even at the maximum gain.
+     * Beyond the greatest opposing position term plus full duty range the
+     * result can only select the same rail. Limit before signing. */
+    magnitude = (unsigned long)(speed_error < 0 ? -speed_error : speed_error) *
+                config->speed_kp_q8;
+    limit = (unsigned long)MOTOR_TRACK_GAIN_MAX_Q8 * MOTOR_TRACK_LIMIT10 / 10UL +
+            (unsigned long)config->max_duty * 256UL;
+    if (magnitude > limit) magnitude = limit;
+    position_q8 = ((long)config->position_kp_q8 * *error10) / 10L;
+    correction = (speed_error < 0 ? -(long)magnitude : (long)magnitude) + position_q8;
+    command = (long)config->feedforward_duty + correction / 256L;
+    if (command < 0) return 0;
+    if (command > config->max_duty) return config->max_duty;
+    return (unsigned short)command;
 }

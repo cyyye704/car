@@ -16,7 +16,8 @@ param(
     [switch]$ShowLog,
     [ValidateRange(10, 3600)][int]$TimeoutSeconds = 120,
     [string]$Uv4Path = 'C:\Keil\UV4\UV4.exe',
-    [switch]$ClosedLoop
+    [switch]$ClosedLoop,
+    [switch]$ForFlash
 )
 
 Set-StrictMode -Version Latest
@@ -27,6 +28,7 @@ $OutputEncoding = $utf8
 $workspace = Split-Path -Parent $PSScriptRoot
 $example = if ($ClosedLoop) { 'E15_motor_pid' } else { 'E14_motor_test' }
 $buildName = if ($ClosedLoop) { 'motor-pid' } else { 'motor' }
+if ($ForFlash) { $buildName += '-flash' }
 $project = Join-Path $workspace "STC32G144K246_100Pin_Library\Example\Coreboard_Demo\$example\mdk\seekfree.uvproj"
 $projectDirectory = Split-Path -Parent $project
 $target = 'stc32g144k246'
@@ -150,6 +152,15 @@ try {
     Add-Log ('Archive: ' + $archive)
     if (-not (Test-Path -LiteralPath $Uv4Path -PathType Leaf)) { throw ('UV4 executable not found: ' + $Uv4Path) }
     if (-not (Test-Path -LiteralPath $project -PathType Leaf)) { throw "$example project not found: $project" }
+    if ($ForFlash) {
+        # AiCube may already be watching the normal Keil output. Keep this build
+        # beside mdk so relative source/include paths still resolve identically.
+        $projectDirectory = Join-Path (Split-Path -Parent $projectDirectory) '.isp-mdk'
+        $null = New-Item -ItemType Directory -Force -Path $projectDirectory
+        $flashProject = Join-Path $projectDirectory 'seekfree.uvproj'
+        Copy-Item -LiteralPath $project -Destination $flashProject -Force
+        $project = $flashProject
+    }
     [xml]$projectXml = [IO.File]::ReadAllText($project)
     $targets = @($projectXml.Project.Targets.Target | Where-Object { $_.TargetName -eq $target })
     if ($targets.Count -ne 1) { throw "Expected exactly one $example target named $target." }
@@ -256,5 +267,13 @@ finally {
         if ($null -ne $lockStream) { $lockStream.Dispose() }
     }
 }
-if ($result.success) { exit 0 }
+if ($result.success) {
+    if ($ForFlash) {
+        [pscustomobject]@{
+            Path = Join-Path $archive ($outputName + '.verified.hex')
+            Sha256 = $result.hexSha256
+        }
+    }
+    exit 0
+}
 exit 1

@@ -124,7 +124,7 @@ extern uint8 test_count ;
             
             // 检测软件复位指令
             const uint8 reboot_str[8] = "@STCISP#";
-            if(0 == strncmp(buff, reboot_str, 8))
+            if(len >= sizeof(reboot_str) && 0 == strncmp(buff, reboot_str, sizeof(reboot_str)))
             {
                 EA = 0;
                 CLKSEL = 0;             // 切换为默认系统时钟

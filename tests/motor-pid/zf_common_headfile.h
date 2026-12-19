@@ -46,7 +46,8 @@ void pwm_set_duty(int pin, uint32 duty);
 void encoder_quad_init(encoder_index_enum encoder, encoder_channel_enum channel_a,
                        encoder_channel_enum channel_b);
 void pit_ms_init(int timer, uint32 period_ms, callback_function callback);
-void usb_cdc_init(void);
+void debug_init(void);
+uint16 usb_cdc_write_buffer(const uint8 *buffer, uint16 length);
 uint16 usb_cdc_write_string(const char *line);
 
 #endif

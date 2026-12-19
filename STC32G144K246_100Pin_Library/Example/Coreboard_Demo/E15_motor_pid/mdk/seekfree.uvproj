@@ -848,6 +848,16 @@
               <FilePath>..\user\motor_pid.c</FilePath>
             </File>
             <File>
+              <FileName>motor_pwm.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\user\motor_pwm.c</FilePath>
+            </File>
+            <File>
+              <FileName>motor_pwm.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\user\motor_pwm.h</FilePath>
+            </File>
+            <File>
               <FileName>motor_pid.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\user\motor_pid.h</FilePath>

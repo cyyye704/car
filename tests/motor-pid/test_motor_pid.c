@@ -1,88 +1,45 @@
 #include <assert.h>
 #include <stdio.h>
-
 #include "motor_pid.h"
 
-static void test_independent_feedback(void)
+/* Compute an independent, wide reference for the measured 1-ms tracking law. */
+static unsigned short reference(long *error10, const motor_track_config_t *cfg,
+                                long target, long delta, unsigned char advance)
 {
-    const motor_pid_config_t config = { 512, 0, 0, 500, 3000 };
-    motor_pid_state_t first;
-    motor_pid_state_t second;
-
-    motor_pid_reset(&first);
-    motor_pid_reset(&second);
-    assert(motor_pid_step(&first, &config, 400, 200) == 900);
-    assert(motor_pid_step(&second, &config, 400, 600) == 100);
-    assert(motor_pid_step(&first, &config, 400, 400) == 500);
-    assert(motor_pid_step(&second, &config, 400, 800) == 0);
-}
-
-static void test_fractional_integration_and_reset(void)
-{
-    const motor_pid_config_t config = { 0, 128, 0, 0, 100 };
-    motor_pid_state_t state;
-
-    motor_pid_reset(&state);
-    assert(motor_pid_step(&state, &config, 100, 99) == 0);
-    assert(motor_pid_step(&state, &config, 100, 99) == 1);
-    assert(motor_pid_step(&state, &config, 100, 99) == 1);
-    assert(motor_pid_step(&state, &config, 100, 101) == 1);
-    assert(motor_pid_step(&state, &config, 0, 0) == 0);
-    assert(motor_pid_step(&state, &config, 100, 99) == 0);
-}
-
-static void test_integral_windup_limits(void)
-{
-    const motor_pid_config_t config = { 0, 256, 0, 50, 100 };
-    motor_pid_state_t state;
-    int sample;
-
-    motor_pid_reset(&state);
-    for (sample = 0; sample < 50; ++sample)
-    {
-        assert(motor_pid_step(&state, &config, 100, 40) == 100);
+    long long command;
+    if (target <= 0) { *error10 = 0; return 0; }
+    if (advance) {
+        *error10 += target - 10L * delta;
+        if (*error10 > 3500) *error10 = 3500;
+        if (*error10 < -3500) *error10 = -3500;
     }
-    assert(motor_pid_step(&state, &config, 100, 101) == 99);
-    for (sample = 0; sample < 50; ++sample)
-    {
-        assert(motor_pid_step(&state, &config, 100, 300) == 0);
-    }
-    assert(motor_pid_step(&state, &config, 100, 99) == 1);
-}
-
-static void test_derivative_on_measurement(void)
-{
-    const motor_pid_config_t config = { 0, 0, 256, 500, 1000 };
-    motor_pid_state_t state;
-
-    motor_pid_reset(&state);
-    assert(motor_pid_step(&state, &config, 100, 100) == 500);
-    assert(motor_pid_step(&state, &config, 200, 100) == 500);
-    assert(motor_pid_step(&state, &config, 200, 150) == 450);
-    assert(motor_pid_step(&state, &config, 200, 100) == 550);
-    motor_pid_reset(&state);
-    assert(motor_pid_step(&state, &config, 200, 300) == 500);
-}
-
-static void test_extreme_speed_and_gains(void)
-{
-    const motor_pid_config_t config = { MOTOR_PID_GAIN_MAX_Q8, MOTOR_PID_GAIN_MAX_Q8,
-                                        MOTOR_PID_GAIN_MAX_Q8, 10000, 10000 };
-    motor_pid_state_t state;
-
-    motor_pid_reset(&state);
-    assert(motor_pid_step(&state, &config, 100000L, 100000L) == 10000);
-    assert(motor_pid_step(&state, &config, 100000L, -100000L) == 10000);
-    assert(motor_pid_step(&state, &config, 1, 100000L) == 0);
+    command = cfg->feedforward_duty +
+              ((long long)cfg->speed_kp_q8 * (target - 10L * delta) +
+               (long long)cfg->position_kp_q8 * (*error10) / 10) / 256;
+    if (command < 0) return 0;
+    if (command > cfg->max_duty) return cfg->max_duty;
+    return (unsigned short)command;
 }
 
 int main(void)
 {
-    test_independent_feedback();
-    test_fractional_integration_and_reset();
-    test_integral_windup_limits();
-    test_derivative_on_measurement();
-    test_extreme_speed_and_gains();
-    puts("5 motor PID host tests passed.");
+    const unsigned short gains[] = {0, 1, 256, 3400, 8192};
+    const long deltas[] = {-32768, -101, -1, 0, 8, 9, 15, 900, 32767, 32768};
+    const long positions[] = {-3500, -913, -1, 0, 9, 3500};
+    motor_track_config_t cfg = {0, 0, 260, 3000};
+    unsigned i, j, d, e, advance;
+    for (i=0; i<sizeof(gains)/sizeof(gains[0]); ++i)
+        for (j=0; j<sizeof(gains)/sizeof(gains[0]); ++j)
+            for (d=0; d<sizeof(deltas)/sizeof(deltas[0]); ++d)
+                for (e=0; e<sizeof(positions)/sizeof(positions[0]); ++e)
+                    for (advance=0; advance<2; ++advance) {
+                        long actual = advance ? positions[e] : 0;
+                        long expected = actual;
+                        cfg.speed_kp_q8 = gains[i]; cfg.position_kp_q8 = gains[j];
+                        assert(motor_track_step(&actual,&cfg,85,deltas[d],(unsigned char)advance) ==
+                               reference(&expected,&cfg,85,deltas[d],(unsigned char)advance));
+                        assert(actual == expected);
+                    }
+    puts("1-ms position tracking, signed fractional correction, capped PWM and Q8 extrema passed.");
     return 0;
 }

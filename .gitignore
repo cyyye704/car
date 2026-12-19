@@ -10,6 +10,7 @@
 
 # Keil generated files and per-user IDE state
 **/out_file/
+**/.isp-mdk/
 *.obj
 *.o
 *.lst

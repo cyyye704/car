@@ -1,22 +1,23 @@
 #ifndef MOTOR_CONFIG_H
 #define MOTOR_CONFIG_H
 
-/* Common speed of the shaft used to calibrate counts per revolution. Zero
- * leaves the motors disabled while USB reports the raw encoder counts. */
-#define TARGET_RPM              0L
-#define MOTOR1_COUNTS_PER_REV   2048UL
-#define MOTOR2_COUNTS_PER_REV   4258UL
+/* Forward encoder counts per 10 ms. Motor 1 drives the left wheel (H2/U8,
+ * second raw field); motor 2 drives the right (H1/U9, first raw field).
+ * Either target set to zero leaves both motors disabled. */
+#define MOTOR1_TARGET_COUNTS    85L
+#define MOTOR2_TARGET_COUNTS    85L
 
-/* After turning each wheel forward by hand, set its sign to +1 if the
- * raw count rises or -1 if it falls. Zero keeps both motors disabled. */
-#define MOTOR1_ENCODER_SIGN     0
-#define MOTOR2_ENCODER_SIGN     1
+/* Turning each wheel forward by hand increases H2 (left) and decreases H1
+ * (right). These signs normalize feedback only. Zero disables both motors. */
+#define MOTOR1_ENCODER_SIGN     1
+#define MOTOR2_ENCODER_SIGN     (-1)
 
-/* Duty uses 0..10000. Gains are Q8 and use a 20 ms control period. */
-#define MOTOR_MAX_DUTY          3000U
-#define MOTOR_FEEDFORWARD_DUTY  1500U
-#define MOTOR_KP_Q8             128U
-#define MOTOR_KI_Q8             8U
-#define MOTOR_KD_Q8             0U
+/* Duty uses 0..10000. The Q8 gains act on speed error (counts/10 ms)
+ * and position error (counts), respectively. */
+#define MOTOR_MAX_DUTY           3000U
+#define MOTOR1_FEEDFORWARD_DUTY  260U
+#define MOTOR2_FEEDFORWARD_DUTY  100U
+#define MOTOR_SPEED_KP_Q8        3400U
+#define MOTOR_POSITION_KP_Q8     760U
 
 #endif
